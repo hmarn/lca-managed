@@ -1,0 +1,14 @@
+# Keeps secrets and local junk out of the Docker build.
+# (Docker reads this file because it sits next to selfhost/Dockerfile.)
+.env
+.env.*
+**/.env
+selfhost/.env
+.venv
+**/.venv
+.git
+.mda
+.agents
+**/__pycache__
+*.svg
+node_modules

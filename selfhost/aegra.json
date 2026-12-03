@@ -1,0 +1,10 @@
+{
+  "name": "design-studio",
+  "dependencies": [".."],
+  "graphs": {
+    "design-studio": "../selfhost/graph.py:graph"
+  },
+  "auth": {
+    "path": "../selfhost/auth.py:auth"
+  }
+}

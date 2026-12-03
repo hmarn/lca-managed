@@ -1,0 +1,18 @@
+[project]
+name = "design-studio-selfhost"
+version = "0.1.0"
+description = "Self-hosted runtime for the design-studio agent (Aegra + deepagents, no LangSmith Deployment)."
+requires-python = ">=3.12"
+dependencies = [
+    "aegra-cli==0.13.2",
+    "deepagents>=0.7.35,<0.8",
+    "langchain>=1.4.10,<2",
+    "langchain-core>=1.7.7,<2",
+    "langchain-anthropic>=1.7.10,<2",
+    "langgraph>=1.2.20,<2",
+    "httpx>=0.28.1",
+    "resvg-py==0.5.0",
+]
+
+[tool.uv]
+package = false

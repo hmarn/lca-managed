@@ -1,0 +1,95 @@
+# Self-hosted design-studio agent: PostgreSQL + Redis + Aegra API (+ optional Caddy for HTTPS)
+#
+# Run from the project root (lca-managed-agents/):
+#   docker compose -f selfhost/docker-compose.yml up -d --build                  # Mac / local
+#   docker compose -f selfhost/docker-compose.yml --profile public up -d --build # VM with HTTPS
+
+name: design-studio
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg18
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-studio}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in selfhost/.env}
+      POSTGRES_DB: ${POSTGRES_DB:-studio}
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-studio}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  agent:
+    build:
+      context: ..
+      dockerfile: selfhost/Dockerfile
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-studio}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-studio}
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      AUTH_TYPE: custom
+      REDIS_BROKER_ENABLED: "true"
+      REDIS_URL: redis://redis:6379/0
+      ENV_MODE: PRODUCTION
+    # Only reachable from this machine. On the VM, Caddy (below) is the public door.
+    ports:
+      - "127.0.0.1:2026:2026"
+    # Lets the container reach Langfuse running on your Mac (http://host.docker.internal:3000)
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - workspace:/workspace
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:2026/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+  # HTTPS reverse proxy for the VM. Only starts with: --profile public
+  caddy:
+    image: caddy:2
+    profiles: ["public"]
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - agent
+
+volumes:
+  postgres_data:
+  redis_data:
+  workspace:
+  caddy_data:
+  caddy_config:
