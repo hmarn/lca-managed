@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1080" viewBox="0 0 1080 1080">
+
+  <!-- Background -->
+  <rect width="1080" height="1080" fill="#0F3D3E"/>
+
+  <!-- Opening quotation mark — baseline at y=250, sits near top left with breathing room -->
+  <text
+    x="88"
+    y="250"
+    font-family="Archivo"
+    font-weight="700"
+    font-size="200"
+    fill="#F2A541">"</text>
+
+  <!-- Quote text — 4 lines, Archivo 600, 52px -->
+  <text
+    font-family="Archivo"
+    font-weight="600"
+    font-size="52"
+    fill="#FFFFFF">
+    <tspan x="96" y="370">My cat finally</tspan>
+    <tspan x="96" dy="72">cleans her bowl</tspan>
+    <tspan x="96" dy="72">every night!</tspan>
+  </text>
+
+  <!-- Attribution — ~80px below last quote line (~y=514 + 80 = y=594) -->
+  <text
+    x="96"
+    y="634"
+    font-family="Inter"
+    font-weight="600"
+    font-size="30"
+    fill="#F2A541">— Evelyn</text>
+
+  <!-- Source / location -->
+  <text
+    x="96"
+    y="676"
+    font-family="Inter"
+    font-weight="400"
+    font-size="26"
+    fill="#FFFFFF">Canada</text>
+
+</svg>

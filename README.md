@@ -1,80 +1,101 @@
-# Design Studio: Starter Repo
+# lca-managed: my agent workspace
 
-The starting point for the Managed Agents course labs. Across three labs,
-you'll turn this repo into your own design agent: one that makes on-brand
-graphics for a brand you create, works from your own documents, and lives in Slack.
+This folder holds my LangChain Academy **Managed Deep Agents** course agent (design-studio),
+plus everything I use to **trace** it and **run it myself for free**.
 
-The agent draws each design as an SVG. Once it has a sandbox (Lab 2), it turns
-the SVG into a PNG and looks at its own work. Look for `TODO (Lab N)` comments.
-
-## Get Started
-
-```bash
-uv sync
-cp .env.example .env    # add LANGSMITH_API_KEY and ANTHROPIC_API_KEY
-mda dev
+```
+lca-managed/
+├── README.md                  ← you are here
+├── langfuse/                  Tracing UI (self-hosted Langfuse)
+└── lca-managed-agents/        The course agent
+    ├── agent.py, tools/, skills/, ...   Course code (Managed Agent)
+    └── selfhost/              Runs the same agent on Aegra (free, no LangSmith Deployment)
 ```
 
-Then open the Module 1 lab.
+---
 
-### Optional: use LangSmith LLM Gateway
+## The four pieces
 
-Direct Anthropic access remains the default and requires your actual
-`ANTHROPIC_API_KEY`. To route this agent's chat calls through
-[LangSmith LLM Gateway](https://docs.langchain.com/langsmith/llm-gateway-direct-model-access),
-add these values to `.env` before starting `mda dev`:
+### 1. Managed Agent (the course)
+`lca-managed-agents/` is the course starter repo. The agent is defined with
+`define_deep_agent` (managed-deepagents) and runs on **LangSmith**:
 
-```dotenv
-LANGSMITH_GATEWAY=true
-LANGSMITH_API_KEY=lsv2_...
+- `mda dev`: runs it locally for the labs
+- `mda deploy`: deploys it to LangSmith Deployment (needs a paid LangSmith plan, which I'm skipping)
+
+LangSmith provides the sandbox, skills mount, database and Slack connections.
+
+### 2. Langfuse (tracing)
+`langfuse/` is a self-hosted Langfuse started with Docker Compose. It shows every run of the agent:
+model calls, tool calls, tokens, cost and timing.
+
+- UI: http://localhost:3000
+- Used by both `mda dev` (via OpenTelemetry settings in `lca-managed-agents/.env`) and the
+  self-hosted agent (via `OTEL_TARGETS=LANGFUSE` in `selfhost/.env`)
+- Optional: the agents work without it, you just don't get traces
+
+### 3. Aegra (self-hosted agent server)
+`lca-managed-agents/selfhost/` runs the **same agent** without LangSmith Deployment:
+
+- **Aegra**: open-source server with the same API as LangGraph Platform
+- **deepagents**: open-source library, replaces `define_deep_agent`
+- **PostgreSQL + Redis**: threads, checkpoints and the run queue, in Docker
+- Reuses the course `tools/`, `middleware/`, `skills/`, `brand.json`, `instructions.md`
+- Server: http://localhost:2026 (needs header `x-api-key`)
+- Cost: only Anthropic tokens
+
+Full guide: [`lca-managed-agents/selfhost/README.md`](lca-managed-agents/selfhost/README.md)
+
+### 4. Oracle Cloud VM (future)
+The plan for putting the self-hosted agent online, free:
+
+- Oracle Cloud **Always Free** VM: Ampere A1, 2 OCPU, 12 GB, Ubuntu
+- Same `selfhost/` Docker setup, plus **Caddy** for free HTTPS
+- Steps: section 5 of `selfhost/README.md`
+- Note: Langfuse on my Mac can't receive traces from the VM. Use Langfuse Cloud's free tier there,
+  or turn tracing off.
+
+---
+
+## How they connect
+
+```
+            ┌──────────────── on my Mac ────────────────┐
+ course     │  mda dev ──────────────┐                   │
+ labs   ───►│  (LangSmith runtime)   │ traces            │
+            │                        ▼                   │
+            │                   Langfuse :3000           │
+            │                        ▲                   │
+ my own     │  selfhost (Aegra) ─────┘ traces            │
+ testing ──►│  :2026  + Postgres + Redis                 │
+            └────────────────────────────────────────────┘
+
+ future:  selfhost on Oracle VM ──► https://<domain> (Caddy)
 ```
 
-Replace the placeholder with your real LangSmith key. Configure an Anthropic
-provider secret in that key's workspace and enable access to the model selected
-in `agent.py`. The dependencies require `langchain-anthropic>=1.5.1` and
-`langchain-core>=1.5.3` for gateway routing, LangSmith key fallback, and an empty
-flag behaving as direct access. You do not need to replace the model string.
-The chat integration does not need a local Anthropic key in gateway mode, but
-Managed Deep Agents CLI credential checks have a separate limitation below.
-Optionally set `LANGSMITH_GATEWAY_API_KEY` to a separate gateway key; otherwise
-chat calls use `LANGSMITH_API_KEY`. Keep `LANGSMITH_API_KEY` for Managed Deep Agents
-authentication. Do not put a gateway key in `ANTHROPIC_API_KEY`.
+---
 
-Use `true`, `1`, or `yes` for the default US gateway, or set `LANGSMITH_GATEWAY` to a
-regional root URL such as `https://eu.gateway.smith.langchain.com`. The integration
-appends `/anthropic`. Unset the flag or use `false`, `0`, `no`, or an empty value to
-return to direct access. Remove `ANTHROPIC_API_URL` and `ANTHROPIC_BASE_URL`
-overrides, which take precedence over the flag. `LANGSMITH_ENDPOINT` configures the LangSmith API, not the gateway;
-tracing settings do not switch model routing.
+## Which one do I run?
 
-`mda dev` stages the project's `.env` for the local runtime. With the locked
-Managed Deep Agents CLI, the unchanged `anthropic:` model string still triggers
-an Anthropic-key check: local development can warn about a missing key even when
-gateway routing works, and `mda deploy` requires a real `ANTHROPIC_API_KEY` as a
-deployment secret. Keep that credential for deployment preflight; do not replace
-it with a LangSmith key. The CLI does not infer gateway mode from this flag.
+| I want to... | Run |
+| --- | --- |
+| Do a course lab | `cd lca-managed-agents && mda dev` |
+| See traces | `cd langfuse && docker compose up -d` (optional, any time) |
+| Use my agent for free, outside the course | `cd lca-managed-agents && docker compose -f selfhost/docker-compose.yml up -d` |
+| Chat with the self-hosted agent | `cd lca-managed-agents && uv run --with langgraph-sdk python selfhost/test_client.py` |
 
-For deployment, include the gateway variables and credentials in the deployment's
-secrets as well, then verify its model call. A flag exported only in your terminal
-does not configure an already-running hosted agent. Keep Slack, sandbox, MCP,
-and other runtime credentials required by later labs; model routing does not
-replace them.
+`mda dev` and the self-hosted agent are **alternatives**: both run the same agent, so I only need
+one at a time. Langfuse is independent and only needed for traces.
 
-## What's Here
+## Keeping the two agent versions in sync
+- Changes to `tools/`, `middleware/`, `skills/`, `brand.json`, `instructions.md`: shared, just
+  rebuild selfhost (`up -d --build`).
+- Changes to `agent.py` (new tool, subagent, middleware): copy the same change into
+  `selfhost/graph.py`.
+- New sandbox packages in `sandbox/setup.sh`: add them to `selfhost/pyproject.toml` too
+  (`uv add --directory selfhost <package>`).
 
-| Path | What it is | You'll... |
-| --- | --- | --- |
-| `agent.py` | The agent definition | Wire everything in (Labs 1 to 3) |
-| `instructions.md` | How the agent handles every request | Read it (Lab 1) |
-| `brand.json` | Your brand, as data that code can check | Fill it in (Lab 1) |
-| `tools/brand.py` | Looks up the brand's exact values | Write `get_brand` (Lab 1) |
-| `middleware/brand_lint.py` | Blocks off-brand designs before they're saved | Wire in (Lab 1) |
-| `skills/` | Your brand guidelines, a recipe for each kind of graphic, and `render` | Write your brand guidelines and a new skill (Lab 1) |
-| `tools/data.py` | Data the agent owns, for scheduled work | Wire in (Lab 2) |
-| `tools/slack_tools.py` | Publishing and concept buttons in Slack | Wire in (Labs 1 and 3) |
-| `identity.py` | Who's calling. Schedules and Slack need it | Nothing: it's already set up |
-| `data/` | Sample weekly numbers | Use in Lab 2 |
-| `examples/northbeam/` | A complete example brand | Use as a reference if you get stuck (Lab 1) |
-
-You'll also **create** these, each in its lab: `tools/mcp.py`, `sandbox/`,
-`schedules/`, and `channels/`.
+## Secrets (never commit)
+- `lca-managed-agents/.env`: course keys (LangSmith, Anthropic, Langfuse)
+- `lca-managed-agents/selfhost/.env`: self-hosted server keys (Anthropic, `AGENT_API_KEY`, Postgres, Langfuse)
+- `langfuse/.env` (if present): Langfuse's own settings

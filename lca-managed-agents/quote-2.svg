@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1080" viewBox="0 0 1080 1080">
+
+  <!-- Background -->
+  <rect width="1080" height="1080" fill="#0F3D3E"/>
+
+  <!-- Large opening quotation mark — decorative, top-left -->
+  <text
+    x="88"
+    y="290"
+    font-family="Archivo"
+    font-weight="700"
+    font-size="200"
+    fill="#F2A541"
+    opacity="0.55"
+  >&#x201C;</text>
+
+  <!-- Quote text — 4 lines, Archivo 600, 62px, dy=86 (~1.38×) -->
+  <text font-family="Archivo" font-weight="600" font-size="62" fill="#FFFFFF">
+    <tspan x="96" y="360">My cat finally</tspan>
+    <tspan x="96" dy="86">cleans her bowl</tspan>
+    <tspan x="96" dy="86">every night!</tspan>
+  </text>
+
+  <!-- Attribution — accent, 80px below last quote line baseline (360+86+86=532, +90=622) -->
+  <text
+    x="96"
+    y="634"
+    font-family="Inter"
+    font-weight="600"
+    font-size="30"
+    fill="#F2A541"
+  >&#x2014; Sam Lee</text>
+
+  <!-- Location -->
+  <text
+    x="96"
+    y="676"
+    font-family="Inter"
+    font-weight="400"
+    font-size="26"
+    fill="#FFFFFF"
+  >Portland, OR</text>
+
+  <!-- Accent bottom bar -->
+  <rect x="96" y="940" width="120" height="6" rx="3" fill="#F2A541"/>
+
+  <!-- Brand name — title case per brand guidelines -->
+  <text
+    x="96"
+    y="990"
+    font-family="Archivo"
+    font-weight="700"
+    font-size="28"
+    fill="#F2A541"
+  >Ollio</text>
+
+</svg>
