@@ -3,11 +3,12 @@ from managed_deepagents import define_deep_agent
 from middleware.brand_lint import brand_lint
 from tools.brand import get_brand
 from tools.slack_tools import publish_design
+from tools.data import get_weekly_metrics
 
 agent = define_deep_agent(
     name="design-studio",
     model="anthropic:claude-sonnet-4-6",
-    tools=[get_brand, publish_design],
+    tools=[get_brand, publish_design, get_weekly_metrics],
     interrupt_on={"publish_design": True},
     middleware=[brand_lint],
     subagents=[

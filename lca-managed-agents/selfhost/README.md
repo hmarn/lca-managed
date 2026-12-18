@@ -26,6 +26,7 @@ lca-managed/
     ├── .env                      Course secrets (mda dev / mda deploy)
     └── selfhost/                 Everything for self-hosting (this folder)
         ├── graph.py              Builds the agent with open-source deepagents
+        ├── notion.py             Loads Notion tools from the Notion MCP container
         ├── slack_publish.py      publish_design without LangSmith connections
         ├── auth.py               Requires an API key on every request
         ├── aegra.json            Tells Aegra where the graph and auth are
@@ -44,6 +45,7 @@ lca-managed/
  ┌──────────── selfhost compose (project "design-studio") ────────────┐
  │  agent  (Aegra + your graph)  ── port 2026 (localhost only)         │
  │    │  /workspace volume: designs/*.svg, out/*.png                   │
+ │    ├── notion-mcp (Notion MCP server)     internal only             │
  │    ├── postgres  (threads, checkpoints)   internal only             │
  │    └── redis     (run queue)              internal only             │
  └─────────────────────────────────────────────────────────────────────┘
@@ -60,9 +62,11 @@ lca-managed/
 | Server | LangSmith Agent Server (licensed) | Aegra (open source) |
 | Sandbox for `render` | LangSmith sandbox | Shell inside the agent container (`/workspace`) |
 | Skills | managed mount | `skills/` folder, mounted at `/skills/` |
+| Notion (`tools/mcp.py`) | Notion's hosted MCP + user-owned connection (each person signs in) | `notion-mcp` container + one integration token (`NOTION_TOKEN`) |
 | Slack publish | LangSmith connection | `SLACK_BOT_TOKEN` env var (optional) |
 | Tracing | LangSmith | Langfuse |
-| Not ported | | Slack channel chat, schedules, Notion MCP, LangSmith identity |
+| Schedules (`schedules/`) | Run by LangSmith after `mda deploy` | Aegra cron jobs, created with `sync_schedules.py` |
+| Not ported | | Slack channel chat, per-user Notion sign-in, LangSmith identity |
 
 **If you change `agent.py`** (new tool, new subagent, new middleware), make the same change in
 `selfhost/graph.py`. Changes to `tools/`, `middleware/`, `skills/`, `brand.json` and
@@ -119,6 +123,8 @@ uv run --with langgraph-sdk python selfhost/test_client.py
 | `OTEL_SERVICE_NAME` | no | Name shown in Langfuse (`design-studio`) |
 | `LANGFUSE_BASE_URL` | with tracing | Mac: `http://host.docker.internal:3000` (not `localhost`) |
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | with tracing | From Langfuse > Settings > API Keys |
+| `NOTION_TOKEN` | no | Notion internal integration secret (`ntn_...`). Empty = no Notion tools |
+| `NOTION_MCP_AUTH_TOKEN` | with Notion | Password between the agent and the Notion container (`openssl rand -hex 32`) |
 | `SLACK_BOT_TOKEN`, `PUBLIC_SLACK_CHANNEL_ID` | no | Leave empty to skip Slack posting |
 | `DOMAIN` | VM only | Hostname Caddy gets an HTTPS certificate for |
 
@@ -170,6 +176,39 @@ open workspace-copy          # designs/*.svg and out/*.png
 
 With `OTEL_TARGETS=LANGFUSE` and Langfuse running, open http://localhost:3000 and look for service
 `design-studio`. If Langfuse is down, the agent still works; only the traces are lost.
+
+### Notion (read your own documents)
+
+The course connects Notion as a *user-owned* LangSmith connection. Self-hosted, a small
+`notion-mcp` container runs Notion's open-source MCP server with **one** integration token, so the
+agent reads the pages you shared with that integration, whoever is asking. Fine for an agent only
+you use.
+
+1. Go to https://www.notion.so/profile/integrations > **New integration** > type **Internal**.
+   Give it **Read content** only. Copy the secret (`ntn_...`).
+2. Put it in `selfhost/.env` as `NOTION_TOKEN=ntn_...` (and set `NOTION_MCP_AUTH_TOKEN` if empty).
+3. In Notion, open the page (e.g. **Launch doc**) > `...` menu > **Connections** > add your integration.
+   The agent can only see pages you add this way.
+4. `docker compose -f selfhost/docker-compose.yml up -d --build`
+5. Ask: *"Make a stat card from my Launch doc."* Its tools show up as `notion_API-...`.
+
+If Notion isn't set up or is down, the agent still works without the Notion tools.
+
+### Schedules (recurring work)
+
+The course declares schedules in `schedules/*.py` with `define_schedule(...)`, and LangSmith runs
+them after `mda deploy`. Self-hosted, Aegra has its own cron scheduler. `sync_schedules.py` copies
+every `define_schedule(cron=..., timezone=..., prompt=...)` from `schedules/` into it, so
+`schedules/` stays the one place you edit.
+
+```bash
+uv run --env-file selfhost/.env python selfhost/sync_schedules.py    # create / update all
+```
+To stop a schedule, move its file out of `schedules/` and run the sync again.
+How to run each module: [`COURSE_WORK_RUN.md`](COURSE_WORK_RUN.md).
+
+Run it again whenever you change a schedule file. Schedules only fire while the agent stack is
+running (`up -d`). Each run starts a new thread; the card lands in `/workspace/out/`.
 
 ### Other clients
 
@@ -255,6 +294,7 @@ AGENT_URL=https://<DOMAIN> uv run --with langgraph-sdk python selfhost/test_clie
 | `401` from the server | `x-api-key` missing or not equal to `AGENT_API_KEY` |
 | `AnthropicAuthenticationError` | Check `ANTHROPIC_API_KEY`, then `up -d` |
 | No traces in Langfuse | Langfuse running? `OTEL_TARGETS=LANGFUSE`? `LANGFUSE_BASE_URL` uses `host.docker.internal`, not `localhost`? Keys from the right Langfuse project? Then `up -d` |
+| Agent can't find Notion pages | `NOTION_TOKEN` set? Page shared with the integration (Connections)? Check `logs notion-mcp` |
 | Agent says Slack isn't set up | Expected until `SLACK_BOT_TOKEN` and `PUBLIC_SLACK_CHANNEL_ID` are set |
 | Code change not showing | Rebuild: `up -d --build` |
 | Start completely fresh (deletes threads and designs) | `docker compose -f selfhost/docker-compose.yml down -v` |

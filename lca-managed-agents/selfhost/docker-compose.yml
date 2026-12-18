@@ -1,4 +1,4 @@
-# Self-hosted design-studio agent: PostgreSQL + Redis + Aegra API (+ optional Caddy for HTTPS)
+# Self-hosted design-studio agent: PostgreSQL + Redis + Notion MCP + Aegra API (+ optional Caddy for HTTPS)
 #
 # Run from the project root (lca-managed-agents/):
 #   docker compose -f selfhost/docker-compose.yml up -d --build                  # Mac / local
@@ -49,6 +49,7 @@ services:
       AUTH_TYPE: custom
       REDIS_BROKER_ENABLED: "true"
       REDIS_URL: redis://redis:6379/0
+      NOTION_MCP_URL: http://notion-mcp:3000/mcp
       ENV_MODE: PRODUCTION
     # Only reachable from this machine. On the VM, Caddy (below) is the public door.
     ports:
@@ -63,12 +64,28 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      notion-mcp:
+        condition: service_started
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://localhost:2026/health || exit 1"]
       interval: 30s
       timeout: 10s
       retries: 3
       start_period: 20s
+
+  # Notion's open-source MCP server. The agent reaches it at http://notion-mcp:3000/mcp.
+  # It reads the pages you shared with your Notion integration (NOTION_TOKEN).
+  # Not published to your Mac or the internet; only the agent can reach it.
+  notion-mcp:
+    image: node:22-slim
+    restart: unless-stopped
+    # --host notion-mcp: listen on the Docker network under the name the agent uses
+    command: ["npx", "-y", "@notionhq/notion-mcp-server@2.6.1", "--transport", "http", "--host", "notion-mcp", "--port", "3000"]
+    environment:
+      NOTION_TOKEN: ${NOTION_TOKEN:-}
+      AUTH_TOKEN: ${NOTION_MCP_AUTH_TOKEN:-}
+    volumes:
+      - npm_cache:/root/.npm
 
   # HTTPS reverse proxy for the VM. Only starts with: --profile public
   caddy:
@@ -91,5 +108,6 @@ volumes:
   postgres_data:
   redis_data:
   workspace:
+  npm_cache:
   caddy_data:
   caddy_config:
