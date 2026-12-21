@@ -115,3 +115,45 @@ Notes:
 - Fires only while Docker is running.
 - `cron_id None` in the output is fine.
 - `data/weekly_metrics.csv` changed? `up -d --build`.
+
+---
+
+## Module 3: Slack
+
+Self-hosted stand-in for `channels/slack.py`: the `slack-bot` container (`selfhost/slack_bot.py`).
+@mention -> agent run -> reply + PNGs in the thread. Concepts and publish approvals are buttons.
+
+### Task 1: Move into Slack
+
+One-time setup:
+1. https://api.slack.com/apps > **Create New App** > **From a manifest** > your workspace
+   > paste `selfhost/slack-app-manifest.yml` > Create
+2. **Basic Information** > App-Level Tokens > **Generate**, scope `connections:write`
+   > copy `xapp-...`
+3. **Install App** > Install to workspace > copy **Bot User OAuth Token** `xoxb-...`
+4. `selfhost/.env`:
+   ```
+   SLACK_APP_TOKEN=xapp-...
+   SLACK_BOT_TOKEN=xoxb-...
+   PUBLIC_SLACK_CHANNEL_ID=C...
+   ```
+   Channel ID: open `#announcements` > channel name > bottom of **About**.
+5. In Slack: `/invite @Design Studio` in `#design-requests` and `#announcements`.
+
+Start / stop with Slack:
+```bash
+docker compose -f selfhost/docker-compose.yml --profile slack up -d --build
+docker compose -f selfhost/docker-compose.yml logs -f slack-bot     # "Connected to Slack as ..."
+docker compose -f selfhost/docker-compose.yml --profile slack down
+```
+
+Try it in `#design-requests`:
+```text
+@Design Studio make a quote card from this review: "Fast, friendly, and exactly what I needed." It's from Sam R.
+```
+- 👀 reaction, then the reply + PNG in the thread.
+- Continue: @mention again in the same thread.
+- Concepts: one button each. Publishing: **Approve / Reject**.
+
+Not responding? `docker compose -f selfhost/docker-compose.yml logs --tail 40 slack-bot agent`
+

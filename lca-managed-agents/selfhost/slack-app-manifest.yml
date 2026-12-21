@@ -1,0 +1,27 @@
+# Paste this at https://api.slack.com/apps > Create New App > From a manifest.
+# Socket Mode: the bot connects out to Slack, so it works on your Mac with no public URL.
+display_information:
+  name: Design Studio
+  description: Makes on-brand graphics. Ask me for a card, a chart, or a slide.
+  background_color: "#0F3D3E"
+features:
+  bot_user:
+    display_name: Design Studio
+    always_online: true
+oauth_config:
+  scopes:
+    bot:
+      - app_mentions:read
+      - chat:write
+      - files:write
+      - reactions:write
+settings:
+  event_subscriptions:
+    bot_events:
+      - app_mention
+  interactivity:
+    is_enabled: true
+  org_deploy_enabled: false
+  socket_mode_enabled: true
+  token_rotation_enabled: false
+

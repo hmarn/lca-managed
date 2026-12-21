@@ -87,6 +87,25 @@ services:
     volumes:
       - npm_cache:/root/.npm
 
+  # Slack bot (Module 3): @mentions -> agent runs, buttons for concepts and approvals.
+  # Socket Mode, so no public URL needed. Only starts with: --profile slack
+  slack-bot:
+    build:
+      context: ..
+      dockerfile: selfhost/Dockerfile
+    profiles: ["slack"]
+    restart: unless-stopped
+    command: ["python", "-m", "selfhost.slack_bot"]
+    env_file:
+      - .env
+    environment:
+      AGENT_URL: http://agent:2026
+    volumes:
+      - workspace:/workspace:ro   # reads the PNGs the agent made, to attach them
+    depends_on:
+      agent:
+        condition: service_healthy
+
   # HTTPS reverse proxy for the VM. Only starts with: --profile public
   caddy:
     image: caddy:2

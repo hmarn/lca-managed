@@ -14,6 +14,8 @@ What maps to what:
   tools/mcp.py (Notion, user-owned connection)
                                 -> selfhost/notion.py: Notion MCP server + one integration token
   connections "mda/slack-bot-token" -> SLACK_BOT_TOKEN env var (see slack_publish.py)
+  channels/slack.py + upload_files / choose_concept
+                                -> selfhost/slack_bot.py + selfhost/slack_tools.py
   checkpointer / store          -> provided by Aegra (PostgreSQL)
 
 Your course files (agent.py, tools/, middleware/, skills/, brand.json) are reused
@@ -33,6 +35,7 @@ from langchain_core.tools import BaseTool
 from middleware.brand_lint import brand_lint
 from selfhost.notion import load_notion_tools
 from selfhost.slack_publish import publish_design
+from selfhost.slack_tools import choose_concept, upload_files
 from tools.brand import get_brand
 from tools.data import get_weekly_metrics
 
@@ -73,7 +76,7 @@ def build_agent(extra_tools: list[BaseTool]):
         name="design-studio",
         model=MODEL,
         system_prompt=SYSTEM_PROMPT,
-        tools=[get_brand, publish_design, get_weekly_metrics, *extra_tools],
+        tools=[get_brand, publish_design, get_weekly_metrics, choose_concept, upload_files, *extra_tools],
         middleware=[brand_lint],
         interrupt_on={"publish_design": True},
         backend=backend,
