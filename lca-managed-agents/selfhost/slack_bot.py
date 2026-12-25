@@ -7,6 +7,7 @@ the Slack app for you; here this small service does the same job:
   agent reply        ->  posted in the same Slack thread, with files from upload_files
   choose_concept     ->  a button per concept; the click resumes the run
   publish_design     ->  Approve / Reject buttons; nothing posts publicly without a click
+  schedule deliver_to ->  finished scheduled runs posted to their Slack channel
 
 It uses Slack Socket Mode, so it needs no public URL: it works on your Mac.
 
@@ -34,6 +35,7 @@ log = logging.getLogger("slack-bot")
 GRAPH_ID = "design-studio"
 WORKSPACE = Path(os.environ.get("AGENT_WORKSPACE", "/workspace"))
 RUN_CONFIG = {"configurable": {"channel": "slack"}}
+DELIVERY_POLL_SECONDS = int(os.environ.get("SLACK_DELIVERY_POLL_SECONDS", "30"))
 
 app = AsyncApp(token=os.environ["SLACK_BOT_TOKEN"])
 agent = get_client(
@@ -84,14 +86,23 @@ async def run_and_reply(thread_id: str, channel: str, thread_ts: str, **run_kwar
         return
 
     state = await agent.threads.get_state(thread_id)
-    new_msgs = (state.get("values") or {}).get("messages", [])[seen:]
+    await reply_from_state(state, seen, channel, thread_ts, thread_id)
 
-    # Files the agent asked to attach with upload_files
+
+def attachments(msgs: list[dict]) -> list[str]:
+    """Files the agent asked to attach with upload_files."""
     files: list[str] = []
-    for m in new_msgs:
+    for m in msgs:
         for call in m.get("tool_calls") or []:
             if call.get("name") == "upload_files":
                 files += [p for p in call.get("args", {}).get("paths", []) if p not in files]
+    return files
+
+
+async def reply_from_state(state: dict, seen: int, channel: str, thread_ts: str | None, thread_id: str) -> None:
+    new_msgs = (state.get("values") or {}).get("messages", [])[seen:]
+
+    files = attachments(new_msgs)
 
     # Final words: the last AI message with text
     reply = next((message_text(m) for m in reversed(new_msgs) if m.get("type") == "ai" and message_text(m).strip()), "")
@@ -101,9 +112,10 @@ async def run_and_reply(thread_id: str, channel: str, thread_ts: str, **run_kwar
     interrupts = [i for t in state.get("tasks", []) for i in t.get("interrupts", [])]
     if interrupts:
         await post_buttons(channel, thread_ts, thread_id, interrupts[0].get("value"))
+    await mark_delivered_if_scheduled(thread_id, state)
 
 
-async def post_reply(channel: str, thread_ts: str, text: str, files: list[str]) -> None:
+async def post_reply(channel: str, thread_ts: str | None, text: str, files: list[str]) -> None:
     uploads = []
     for p in files:
         path = Path(p).resolve()
@@ -121,7 +133,7 @@ async def post_reply(channel: str, thread_ts: str, text: str, files: list[str]) 
 
 # ---------- buttons --------------------------------------------------------
 
-async def post_buttons(channel: str, thread_ts: str, thread_id: str, value: Any) -> None:
+async def post_buttons(channel: str, thread_ts: str | None, thread_id: str, value: Any) -> None:
     if isinstance(value, dict) and value.get("type") == "choose_concept":
         question = value.get("question") or "Which concept?"
         buttons = [
@@ -189,6 +201,58 @@ async def on_reject(ack, body):
     asyncio.create_task(handle_click(body, resume, "❌ Rejected"))
 
 
+# ---------- scheduled runs with deliver_to --------------------------------
+# sync_schedules.py gives each delivered schedule its own agent thread, with
+# metadata {"source": "schedule", "slack_deliver": "C...", "slack_deliver_thread": ""}.
+# This loop posts every finished run on those threads, once.
+
+async def mark_delivered_if_scheduled(thread_id: str, state: dict | None = None) -> None:
+    thread = await agent.threads.get(thread_id)
+    meta = thread.get("metadata") or {}
+    if meta.get("source") != "schedule":
+        return
+    runs = await agent.runs.list(thread_id, limit=1)
+    state = state or await agent.threads.get_state(thread_id)
+    count = len((state.get("values") or {}).get("messages", []))
+    meta.update(delivered_run=runs[0]["run_id"] if runs else "", delivered_count=count)
+    await agent.threads.update(thread_id, metadata=meta)
+
+
+async def deliver_scheduled_runs() -> None:
+    while True:
+        try:
+            for thread in await agent.threads.search(metadata={"source": "schedule"}, limit=50):
+                meta = thread.get("metadata") or {}
+                channel = meta.get("slack_deliver")
+                if not channel:
+                    continue
+                runs = await agent.runs.list(thread["thread_id"], limit=1)
+                if not runs or runs[0]["status"] in ("pending", "running"):
+                    continue
+                if runs[0]["run_id"] == meta.get("delivered_run"):
+                    continue
+                try:
+                    await deliver(thread["thread_id"], meta, runs[0], channel)
+                except Exception:  # noqa: BLE001 - post once, never loop on a broken run
+                    log.exception("delivering run %s failed", runs[0]["run_id"])
+                    await mark_delivered_if_scheduled(thread["thread_id"])
+        except Exception:  # noqa: BLE001 - keep the loop alive
+            log.exception("scheduled delivery check failed")
+        await asyncio.sleep(DELIVERY_POLL_SECONDS)
+
+
+async def deliver(thread_id: str, meta: dict, run: dict, channel: str) -> None:
+    log.info("delivering scheduled run %s to %s", run["run_id"], channel)
+    thread_ts = meta.get("slack_deliver_thread") or None
+    state = await agent.threads.get_state(thread_id)
+    if run["status"] in ("error", "timeout"):
+        await app.client.chat_postMessage(channel=channel, thread_ts=thread_ts, text=f"⚠️ A scheduled run failed ({run['status']}).")
+    else:
+        await reply_from_state(state, int(meta.get("delivered_count") or 0), channel, thread_ts, thread_id)
+        return  # reply_from_state moves the bookmark
+    await mark_delivered_if_scheduled(thread_id, state)
+
+
 # ---------- @mentions ------------------------------------------------------
 
 @app.event("app_mention")
@@ -215,6 +279,7 @@ async def ignore_other_messages():
 async def main() -> None:
     auth = await app.client.auth_test()
     log.info("Connected to Slack as %s in %s", auth["user"], auth["team"])
+    asyncio.create_task(deliver_scheduled_runs())
     await AsyncSocketModeHandler(app, os.environ["SLACK_APP_TOKEN"]).start_async()
 
 

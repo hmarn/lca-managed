@@ -157,3 +157,20 @@ Try it in `#design-requests`:
 
 Not responding? `docker compose -f selfhost/docker-compose.yml logs --tail 40 slack-bot agent`
 
+### Stretch: Deliver the weekly card to Slack
+1. `schedules/weekly_stats_card.py`: add to the prompt `Attach the PNG to your reply.` and add:
+   ```python
+   deliver_to={
+       "channel": "slack",
+       "to": {"type": "provider_conversation", "conversation_id": "C..."},  # #design-requests ID
+   },
+   ```
+2. Restart the bot and sync:
+   ```bash
+   docker compose -f selfhost/docker-compose.yml --profile slack up -d --build
+   uv run --env-file selfhost/.env python selfhost/sync_schedules.py      # "... -> Slack C..."
+   ```
+3. At the fire time the card + PNG is posted in `#design-requests` (within ~30 s of the run finishing).
+
+Check: `docker compose -f selfhost/docker-compose.yml logs --since 15m slack-bot | grep -i deliver`
+
