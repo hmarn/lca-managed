@@ -100,6 +100,8 @@ services:
       - .env
     environment:
       AGENT_URL: http://agent:2026
+    ports:
+      - "127.0.0.1:8787:8787"     # webhooks (HTTP channel): POST /webhooks/<source>
     volumes:
       - workspace:/workspace:ro   # reads the PNGs the agent made, to attach them
     depends_on:

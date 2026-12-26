@@ -185,3 +185,24 @@ open http://localhost:8501
 With Slack too: `--profile slack --profile web`.
 Stop: `docker compose -f selfhost/docker-compose.yml --profile web down`
 
+### Stretch: HTTP channel (webhooks -> draft graphics)
+Another service POSTs JSON to the Slack bot; the draft + PNG appears in `#design-requests`.
+Needs the bot: `--profile slack`. `selfhost/.env`: `WEBHOOK_SECRET`, `WEBHOOK_SLACK_CHANNEL_ID` (already set).
+
+```bash
+docker compose -f selfhost/docker-compose.yml --profile slack up -d --build
+SECRET=$(grep ^WEBHOOK_SECRET= selfhost/.env | cut -d= -f2)
+
+# a fake Shopify "new product" event
+curl -X POST http://localhost:8787/webhooks/shopify \
+  -H "Content-Type: application/json" -H "X-Webhook-Secret: $SECRET" \
+  -d '{"event": "product_created", "product": {"name": "Ollio Fresh Bowls", "price": "$24", "launch": "April 15"}}'
+
+# optional: say exactly what to make
+curl -X POST http://localhost:8787/webhooks/reviews \
+  -H "Content-Type: application/json" -H "X-Webhook-Secret: $SECRET" \
+  -d '{"request": "Make a quote card", "rating": 5, "author": "Sam R.", "text": "Fast, friendly, and exactly what I needed."}'
+```
+- Reply `202 accepted` = OK. Slack: "📥 New *shopify* event", then the draft in its thread (1 to 3 min).
+- `401` = wrong secret. Logs: `docker compose -f selfhost/docker-compose.yml logs --tail 40 slack-bot`
+

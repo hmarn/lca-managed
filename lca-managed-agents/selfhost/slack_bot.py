@@ -8,6 +8,7 @@ the Slack app for you; here this small service does the same job:
   choose_concept     ->  a button per concept; the click resumes the run
   publish_design     ->  Approve / Reject buttons; nothing posts publicly without a click
   schedule deliver_to ->  finished scheduled runs posted to their Slack channel
+  POST /webhooks/<source> ->  an event from another service becomes a draft graphic in Slack
 
 It uses Slack Socket Mode, so it needs no public URL: it works on your Mac.
 
@@ -19,12 +20,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import hmac
 import logging
 import os
 import re
 from pathlib import Path
 from typing import Any
 
+from aiohttp import web
 from langgraph_sdk import get_client
 from slack_bolt.adapter.socket_mode.async_handler import AsyncSocketModeHandler
 from slack_bolt.async_app import AsyncApp
@@ -36,6 +39,8 @@ GRAPH_ID = "design-studio"
 WORKSPACE = Path(os.environ.get("AGENT_WORKSPACE", "/workspace"))
 RUN_CONFIG = {"configurable": {"channel": "slack"}}
 DELIVERY_POLL_SECONDS = int(os.environ.get("SLACK_DELIVERY_POLL_SECONDS", "30"))
+DELIVER_SOURCES = ("schedule", "webhook")  # agent threads whose finished runs get posted
+WEBHOOK_PORT = int(os.environ.get("WEBHOOK_PORT", "8787"))
 
 app = AsyncApp(token=os.environ["SLACK_BOT_TOKEN"])
 agent = get_client(
@@ -209,7 +214,7 @@ async def on_reject(ack, body):
 async def mark_delivered_if_scheduled(thread_id: str, state: dict | None = None) -> None:
     thread = await agent.threads.get(thread_id)
     meta = thread.get("metadata") or {}
-    if meta.get("source") != "schedule":
+    if meta.get("source") not in DELIVER_SOURCES:
         return
     runs = await agent.runs.list(thread_id, limit=1)
     state = state or await agent.threads.get_state(thread_id)
@@ -221,7 +226,10 @@ async def mark_delivered_if_scheduled(thread_id: str, state: dict | None = None)
 async def deliver_scheduled_runs() -> None:
     while True:
         try:
-            for thread in await agent.threads.search(metadata={"source": "schedule"}, limit=50):
+            threads = []
+            for source in DELIVER_SOURCES:
+                threads += await agent.threads.search(metadata={"source": source}, limit=50)
+            for thread in threads:
                 meta = thread.get("metadata") or {}
                 channel = meta.get("slack_deliver")
                 if not channel:
@@ -246,11 +254,82 @@ async def deliver(thread_id: str, meta: dict, run: dict, channel: str) -> None:
     thread_ts = meta.get("slack_deliver_thread") or None
     state = await agent.threads.get_state(thread_id)
     if run["status"] in ("error", "timeout"):
-        await app.client.chat_postMessage(channel=channel, thread_ts=thread_ts, text=f"⚠️ A scheduled run failed ({run['status']}).")
+        await app.client.chat_postMessage(channel=channel, thread_ts=thread_ts, text=f"⚠️ The run failed ({run['status']}).")
     else:
         await reply_from_state(state, int(meta.get("delivered_count") or 0), channel, thread_ts, thread_id)
         return  # reply_from_state moves the bookmark
     await mark_delivered_if_scheduled(thread_id, state)
+
+
+# ---------- HTTP channel: webhooks -> draft graphics ------------------------
+# Another service (or curl) POSTs JSON to /webhooks/<source> with the header
+# X-Webhook-Secret. The bot posts "new event" in Slack, runs the agent, and the
+# delivery loop above posts the draft (and any approval buttons) in that thread.
+
+WEBHOOK_PROMPT = (
+    "A new event arrived from {source}. Make a draft graphic for it: choose the kind of "
+    "graphic that fits (social card, quote card, stat card or chart), use the exact names "
+    "and numbers in the event, and attach the PNG to your reply. Don't publish it.\n\n"
+    "Event:\n```json\n{event}\n```"
+)
+
+
+async def handle_webhook(request: web.Request) -> web.Response:
+    secret = os.environ.get("WEBHOOK_SECRET", "")
+    given = request.headers.get("X-Webhook-Secret", "")
+    if not secret or not hmac.compare_digest(given.encode(), secret.encode()):
+        return web.json_response({"error": "missing or wrong X-Webhook-Secret"}, status=401)
+    channel = os.environ.get("WEBHOOK_SLACK_CHANNEL_ID", "")
+    if not channel:
+        return web.json_response({"error": "WEBHOOK_SLACK_CHANNEL_ID is not set"}, status=500)
+    try:
+        event = await request.json()
+    except (json.JSONDecodeError, ValueError):
+        return web.json_response({"error": "body must be JSON"}, status=400)
+
+    source = re.sub(r"[^a-zA-Z0-9_-]", "", request.match_info["source"])[:40] or "webhook"
+    # Optional: the sender can say exactly what to make with a "request" field
+    ask = event.pop("request", None) if isinstance(event, dict) else None
+    event_json = json.dumps(event, indent=2)[:4000]
+    prompt = (f"{ask}\nUse the exact names and numbers in this event, attach the PNG to your reply, "
+              f"and don't publish it.\n\nEvent:\n```json\n{event_json}\n```") if ask else \
+        WEBHOOK_PROMPT.format(source=source, event=event_json)
+
+    header = await app.client.chat_postMessage(
+        channel=channel, text=f"📥 New *{source}* event. Making a draft…\n```{event_json[:1500]}```"
+    )
+    thread = await agent.threads.create(metadata={
+        "source": "webhook", "webhook_source": source,
+        "slack_deliver": channel, "slack_deliver_thread": header["ts"],
+    })
+    run = await agent.runs.create(
+        thread["thread_id"], GRAPH_ID, config=RUN_CONFIG,
+        input={"messages": [{"role": "user", "content": prompt}]},
+    )
+    log.info("webhook %s -> thread %s", source, thread["thread_id"])
+    return web.json_response(
+        {"status": "accepted", "thread_id": thread["thread_id"], "run_id": run["run_id"],
+         "note": f"The draft will appear in Slack within ~{DELIVERY_POLL_SECONDS}s after the run finishes."},
+        status=202,
+    )
+
+
+async def handle_health(_: web.Request) -> web.Response:
+    return web.json_response({"status": "ok"})
+
+
+def webhook_app() -> web.Application:
+    web_app = web.Application(client_max_size=256 * 1024)
+    web_app.router.add_post("/webhooks/{source}", handle_webhook)
+    web_app.router.add_get("/webhooks/health", handle_health)
+    return web_app
+
+
+async def start_webhook_server() -> None:
+    runner = web.AppRunner(webhook_app())
+    await runner.setup()
+    await web.TCPSite(runner, "0.0.0.0", WEBHOOK_PORT).start()
+    log.info("Webhook endpoint listening on :%s/webhooks/<source>", WEBHOOK_PORT)
 
 
 # ---------- @mentions ------------------------------------------------------
@@ -280,6 +359,7 @@ async def main() -> None:
     auth = await app.client.auth_test()
     log.info("Connected to Slack as %s in %s", auth["user"], auth["team"])
     asyncio.create_task(deliver_scheduled_runs())
+    await start_webhook_server()
     await AsyncSocketModeHandler(app, os.environ["SLACK_APP_TOKEN"]).start_async()
 
 
