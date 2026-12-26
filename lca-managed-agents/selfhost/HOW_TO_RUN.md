@@ -174,3 +174,14 @@ Not responding? `docker compose -f selfhost/docker-compose.yml logs --tail 40 sl
 
 Check: `docker compose -f selfhost/docker-compose.yml logs --since 15m slack-bot | grep -i deliver`
 
+### Stretch: Web app (request designs outside Slack)
+Streamlit page `selfhost/web_app.py`: chat, PNGs, concept buttons, Approve / Reject.
+The API key stays on the server (Custom Frontend lesson, Python option).
+
+```bash
+docker compose -f selfhost/docker-compose.yml --profile web up -d --build
+open http://localhost:8501
+```
+With Slack too: `--profile slack --profile web`.
+Stop: `docker compose -f selfhost/docker-compose.yml --profile web down`
+

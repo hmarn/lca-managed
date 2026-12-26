@@ -106,6 +106,25 @@ services:
       agent:
         condition: service_healthy
 
+  # Web app (Module 3 stretch): request designs in a browser at http://localhost:8501
+  # Only starts with: --profile web
+  web:
+    build:
+      context: ..
+      dockerfile: selfhost/web.Dockerfile
+    profiles: ["web"]
+    restart: unless-stopped
+    environment:
+      AGENT_URL: http://agent:2026
+      AGENT_API_KEY: ${AGENT_API_KEY}
+    ports:
+      - "127.0.0.1:8501:8501"   # your Mac only
+    volumes:
+      - workspace:/workspace:ro   # shows the PNGs the agent made
+    depends_on:
+      agent:
+        condition: service_healthy
+
   # HTTPS reverse proxy for the VM. Only starts with: --profile public
   caddy:
     image: caddy:2

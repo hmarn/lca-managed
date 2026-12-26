@@ -5,8 +5,9 @@ Course (Managed Agents)            Self-hosted
 upload_files (built in, Slack)  -> upload_files: records the files; slack_bot.py attaches them
 choose_concept (tools/slack_tools) -> choose_concept: pauses the run; slack_bot.py shows buttons
 
-slack_bot.py runs the agent with config {"configurable": {"channel": "slack"}}.
-Outside Slack (test_client.py, schedules) these tools behave like the course
+slack_bot.py runs the agent with config {"configurable": {"channel": "slack"}},
+and web_app.py with "web": both show attachments and concept buttons.
+Elsewhere (test_client.py, plain schedules) these tools behave like the course
 versions do outside Slack.
 """
 
@@ -23,8 +24,9 @@ WORKSPACE = Path(os.environ.get("AGENT_WORKSPACE", "/workspace"))
 
 
 def _in_slack() -> bool:
+    """True in Slack or the web app: both can show files and buttons."""
     try:
-        return get_config().get("configurable", {}).get("channel") == "slack"
+        return get_config().get("configurable", {}).get("channel") in ("slack", "web")
     except RuntimeError:
         return False
 
