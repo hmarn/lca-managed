@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Manage this project's secrets in your OS keychain: status, migrate, set, rotate, rotate-due, rotate-langfuse
+# Same as: uv run scripts/keychain.py <command>   (works on macOS, Linux and Windows)
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+exec uv run --quiet "$here/keychain.py" "$@"

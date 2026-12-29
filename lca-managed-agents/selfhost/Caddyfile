@@ -1,5 +1,9 @@
 # Caddy gets a free HTTPS certificate for DOMAIN automatically.
 # No domain? Use your VM's public IP with sslip.io, e.g. 132-145-10-20.sslip.io
 {$DOMAIN} {
+	# Don't publish the API schema to the internet
+	@docs path /docs* /redoc* /openapi.json
+	respond @docs 404
+	header -Server
 	reverse_proxy agent:2026
 }

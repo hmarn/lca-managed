@@ -10,7 +10,7 @@ What maps to what:
   define_deep_agent(...)        -> create_deep_agent(...)
   instructions.md               -> system_prompt
   skills/ (managed mount)       -> CompositeBackend route "/skills/" -> ../skills on disk
-  sandbox/ (LangSmith sandbox)  -> LocalShellBackend: shell + files inside this container
+  sandbox/ (LangSmith sandbox)  -> RemoteSandbox: the separate "sandbox" container (no secrets)
   tools/mcp.py (Notion, user-owned connection)
                                 -> selfhost/notion.py: Notion MCP server + one integration token
   connections "mda/slack-bot-token" -> SLACK_BOT_TOKEN env var (see slack_publish.py)
@@ -28,12 +28,13 @@ import os
 from pathlib import Path
 
 from deepagents import create_deep_agent
-from deepagents.backends import CompositeBackend, FilesystemBackend, LocalShellBackend
+from deepagents.backends import CompositeBackend, FilesystemBackend
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool
 
 from middleware.brand_lint import brand_lint
 from selfhost.notion import load_notion_tools
+from selfhost.remote_sandbox import RemoteSandbox
 from selfhost.slack_publish import publish_design
 from selfhost.slack_tools import choose_concept, upload_files
 from tools.brand import get_brand
@@ -41,29 +42,18 @@ from tools.data import get_weekly_metrics
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 SKILLS_DIR = PROJECT_ROOT / "skills"
-WORKSPACE = Path(os.environ.get("AGENT_WORKSPACE", "/workspace"))
 MODEL = os.environ.get("AGENT_MODEL", "anthropic:claude-sonnet-4-6")
 SYSTEM_PROMPT = (PROJECT_ROOT / "instructions.md").read_text()
 
 # ---- Sandbox ----------------------------------------------------------------
-# The agent's files and shell live in this container. /workspace is a Docker volume,
-# so designs survive restarts. The shell gets a minimal environment on purpose:
-# your API keys are not passed to commands the agent runs.
-# Sandbox dependencies (the course's sandbox/setup.sh) go in selfhost/pyproject.toml.
-WORKSPACE.mkdir(parents=True, exist_ok=True)
-shell = LocalShellBackend(
-    root_dir="/",
-    virtual_mode=True,
-    timeout=300,
-    env={
-        "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
-        "HOME": str(WORKSPACE),
-        "LANG": "C.UTF-8",
-    },
-)
+# Shell commands and /workspace files run in the separate "sandbox" container
+# (selfhost/sandbox_server.py). It holds no API keys, so a tricked agent can't
+# read or leak this server's secrets. Sandbox packages (the course's
+# sandbox/setup.sh) go in selfhost/sandbox.Dockerfile.
+shell = RemoteSandbox(default_timeout=300)
 
 # /skills/... is served from the project's skills/ folder;
-# every other path (/workspace/designs, /workspace/out, ...) goes to the shell backend.
+# every other path (/workspace/designs, /workspace/out, ...) goes to the sandbox.
 backend = CompositeBackend(
     default=shell,
     routes={"/skills/": FilesystemBackend(root_dir=SKILLS_DIR, virtual_mode=True)},

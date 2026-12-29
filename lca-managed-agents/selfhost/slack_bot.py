@@ -41,6 +41,14 @@ RUN_CONFIG = {"configurable": {"channel": "slack"}}
 DELIVERY_POLL_SECONDS = int(os.environ.get("SLACK_DELIVERY_POLL_SECONDS", "30"))
 DELIVER_SOURCES = ("schedule", "webhook")  # agent threads whose finished runs get posted
 WEBHOOK_PORT = int(os.environ.get("WEBHOOK_PORT", "8787"))
+# Optional allowlists (comma-separated Slack IDs). Empty = anyone in the workspace.
+ALLOWED_CHANNELS = {c.strip() for c in os.environ.get("SLACK_ALLOWED_CHANNEL_IDS", "").split(",") if c.strip()}
+APPROVERS = {u.strip() for u in os.environ.get("SLACK_APPROVER_USER_IDS", "").split(",") if u.strip()}
+
+
+def slack_escape(text: str) -> str:
+    """Stop text from the agent or a webhook pinging @channel or faking links."""
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 app = AsyncApp(token=os.environ["SLACK_BOT_TOKEN"])
 agent = get_client(
@@ -128,6 +136,7 @@ async def post_reply(channel: str, thread_ts: str | None, text: str, files: list
             uploads.append({"file": str(path), "filename": path.name, "title": path.stem})
         else:
             log.warning("skipping attachment %s (not a file under %s)", p, WORKSPACE)
+    text = slack_escape(text)[:3500] if text else text
     if uploads:
         await app.client.files_upload_v2(
             channel=channel, thread_ts=thread_ts, file_uploads=uploads, initial_comment=text or None
@@ -140,7 +149,7 @@ async def post_reply(channel: str, thread_ts: str | None, text: str, files: list
 
 async def post_buttons(channel: str, thread_ts: str | None, thread_id: str, value: Any) -> None:
     if isinstance(value, dict) and value.get("type") == "choose_concept":
-        question = value.get("question") or "Which concept?"
+        question = slack_escape(str(value.get("question") or "Which concept?"))[:2000]
         buttons = [
             {
                 "type": "button",
@@ -157,7 +166,8 @@ async def post_buttons(channel: str, thread_ts: str | None, thread_id: str, valu
         args = req.get("args", {})
         text = f"*Approve {req.get('name', 'this action')}?*"
         if req.get("name") == "publish_design":
-            text = f"*Publish `{args.get('name')}` to the public channel?*\nCaption: {args.get('caption', '')}"
+            text = (f"*Publish `{slack_escape(str(args.get('name')))}` to the public channel?*\n"
+                    f"Caption: {slack_escape(str(args.get('caption', '')))[:1500]}")
         payload = json.dumps({"thread_id": thread_id})
         buttons = [
             {"type": "button", "action_id": "approve", "style": "primary", "text": {"type": "plain_text", "text": "Approve"}, "value": payload},
@@ -193,15 +203,29 @@ async def on_concept(ack, body):
     asyncio.create_task(handle_click(body, choice, f"✅ Chose *{choice}*"))
 
 
+async def allowed_to_approve(body: dict) -> bool:
+    user = body["user"]["id"]
+    if not APPROVERS or user in APPROVERS:
+        return True
+    await app.client.chat_postEphemeral(
+        channel=body["channel"]["id"], user=user, text="Only approved reviewers can approve or reject this."
+    )
+    return False
+
+
 @app.action("approve")
 async def on_approve(ack, body):
     await ack()
+    if not await allowed_to_approve(body):
+        return
     asyncio.create_task(handle_click(body, {"decisions": [{"type": "approve"}]}, "✅ Approved"))
 
 
 @app.action("reject")
 async def on_reject(ack, body):
     await ack()
+    if not await allowed_to_approve(body):
+        return
     resume = {"decisions": [{"type": "reject", "message": "A person rejected this in Slack. Don't publish it."}]}
     asyncio.create_task(handle_click(body, resume, "❌ Rejected"))
 
@@ -296,7 +320,7 @@ async def handle_webhook(request: web.Request) -> web.Response:
         WEBHOOK_PROMPT.format(source=source, event=event_json)
 
     header = await app.client.chat_postMessage(
-        channel=channel, text=f"📥 New *{source}* event. Making a draft…\n```{event_json[:1500]}```"
+        channel=channel, text=f"📥 New *{source}* event. Making a draft…\n```{slack_escape(event_json[:1500])}```"
     )
     thread = await agent.threads.create(metadata={
         "source": "webhook", "webhook_source": source,
@@ -337,6 +361,9 @@ async def start_webhook_server() -> None:
 @app.event("app_mention")
 async def on_mention(event, client):
     channel, ts = event["channel"], event["ts"]
+    if ALLOWED_CHANNELS and channel not in ALLOWED_CHANNELS:
+        log.info("ignoring mention in channel %s (not in SLACK_ALLOWED_CHANNEL_IDS)", channel)
+        return
     thread_ts = event.get("thread_ts") or ts
     text = re.sub(r"<@[A-Z0-9]+>", "", event.get("text", "")).strip()
     if not text:

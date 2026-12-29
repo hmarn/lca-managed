@@ -128,7 +128,9 @@ uv run --with langgraph-sdk python selfhost/test_client.py
 | `SLACK_BOT_TOKEN`, `PUBLIC_SLACK_CHANNEL_ID` | no | Leave empty to skip Slack posting |
 | `DOMAIN` | VM only | Hostname Caddy gets an HTTPS certificate for |
 
-After changing `.env`, apply it with `docker compose -f selfhost/docker-compose.yml up -d`
+Secrets (API keys, tokens, passwords) are not set here: they live in your OS keychain (`scripts/keychain set NAME`). See "Secrets" below.
+
+After changing `.env` or a secret, apply it with `scripts/with-secrets docker compose -f selfhost/docker-compose.yml up -d`
 (no rebuild needed).
 
 ---
@@ -249,7 +251,7 @@ sudo usermod -aG docker ubuntu && exit     # log out and back in
 ```bash
 rsync -av --exclude .venv --exclude .git --exclude .mda --exclude '.env*' \
   lca-managed-agents/ ubuntu@<VM_PUBLIC_IP>:~/lca-managed-agents/
-scp lca-managed-agents/selfhost/.env ubuntu@<VM_PUBLIC_IP>:~/lca-managed-agents/selfhost/.env
+scp lca-managed-agents/selfhost/.env ubuntu@<VM_PUBLIC_IP>:~/lca-managed-agents/selfhost/.env   # settings only, no secrets
 ```
 
 **5. Adjust `selfhost/.env` on the VM**
@@ -260,19 +262,59 @@ LANGFUSE_BASE_URL=<a Langfuse the VM can reach>   # or set OTEL_TARGETS= to turn
 `host.docker.internal:3000` points at the VM itself, not your Mac, so local Langfuse won't receive
 traces from the VM. Use Langfuse Cloud's free tier, or turn tracing off there.
 
-**6. Start with HTTPS**
+**6. Put the secrets on the VM** (it has no keychain, so they go in a root-only file, never in the repo)
+```bash
+sudo install -d -m 700 /etc/lca-managed
+sudo nano /etc/lca-managed/secrets.env     # ANTHROPIC_API_KEY=..., AGENT_API_KEY=..., POSTGRES_PASSWORD=..., SANDBOX_TOKEN=...
+sudo chmod 600 /etc/lca-managed/secrets.env
+```
+Use new values for the VM (`python3 -c "import secrets; print(secrets.token_hex(32))"` for our own tokens),
+not copies of your laptop's.
+
+**7. Start with HTTPS** (loads the secrets only for this one command)
 ```bash
 cd ~/lca-managed-agents
-docker compose -f selfhost/docker-compose.yml --profile public up -d --build
+sudo sh -c 'set -a; . /etc/lca-managed/secrets.env; set +a; exec docker compose -f selfhost/docker-compose.yml --profile public up -d --build'
 curl https://<DOMAIN>/health
 ```
 
-**7. Use it from your Mac**
+**8. Use it from your Mac** (set `AGENT_API_KEY` on your Mac to the VM's value: `scripts/keychain set AGENT_API_KEY`)
 ```bash
-AGENT_URL=https://<DOMAIN> uv run --with langgraph-sdk python selfhost/test_client.py
+AGENT_URL=https://<DOMAIN> scripts/with-secrets uv run --with langgraph-sdk python selfhost/test_client.py
 ```
 
 ---
+
+## Secrets
+
+No API key, token or password goes in `.env` or in the code. `scripts/keychain.py` keeps them
+in the operating system's own password store, and `with-secrets` adds them to a command when it starts.
+
+| Machine | Where secrets live | Commands |
+| --- | --- | --- |
+| macOS | Keychain | `scripts/keychain status`, `scripts/with-secrets <cmd>` |
+| Linux desktop | Secret Service (GNOME Keyring or KWallet) | same as macOS |
+| Windows | Credential Manager | `scripts\keychain.cmd status`, `scripts\with-secrets.cmd <cmd>` |
+| Any OS (needs only [uv](https://docs.astral.sh/uv/)) | as above | `uv run scripts/keychain.py status`, `uv run scripts/keychain.py run -- <cmd>` |
+| Server, VM, CI, container | no keychain: environment variables | see below |
+
+First time on a new machine:
+```bash
+cp selfhost/.env.example selfhost/.env     # settings only
+scripts/keychain set ANTHROPIC_API_KEY     # repeat for each secret you use (status lists them)
+scripts/keychain status
+```
+Have an old `.env` with secrets in it? `scripts/keychain migrate` moves them into the keychain.
+
+**Servers and CI (no keychain).** The tool notices there is no keychain and reads secrets from
+environment variables instead; `scripts/keychain status` then says "Secrets from: environment".
+Set them the way your platform does:
+- **Linux VM (systemd):** a root-owned file such as `/etc/lca-managed/secrets.env` with `chmod 600`,
+  loaded through `EnvironmentFile=` in the service unit. Never put it in the repo.
+- **CI (GitHub Actions):** repository secrets, passed to the job as `env:`.
+- **Cloud:** the provider's secret manager (for example OCI Vault, AWS Secrets Manager).
+
+`SECRETS_SOURCE=env` forces this mode on any machine. `migrate`, `set` and `rotate` only work where a keychain exists.
 
 ## 6. Security notes
 
@@ -280,7 +322,8 @@ AGENT_URL=https://<DOMAIN> uv run --with langgraph-sdk python selfhost/test_clie
   your Anthropic credits and make it run shell commands inside its container. Never commit `selfhost/.env`.
 - Port 2026 is bound to `127.0.0.1`, and Postgres/Redis are not published at all. On the VM,
   only Caddy (80/443) is public.
-- Shell commands the agent runs get a minimal environment, so your API keys are not passed to them.
+- Shell commands the agent runs go to a separate sandbox container with no API keys and its own network.
+- Secrets live in your OS keychain (or, on servers, the environment), never in `.env`; see "Secrets".
 
 ---
 

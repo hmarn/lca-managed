@@ -1,8 +1,8 @@
 # Self-hosted design-studio agent: PostgreSQL + Redis + Notion MCP + Aegra API (+ optional Caddy for HTTPS)
 #
-# Run from the project root (lca-managed-agents/):
-#   docker compose -f selfhost/docker-compose.yml up -d --build                  # Mac / local
-#   docker compose -f selfhost/docker-compose.yml --profile public up -d --build # VM with HTTPS
+# Run from the project root (lca-managed-agents/). Secrets come from your OS keychain (Windows: scripts\with-secrets.cmd):
+#   scripts/with-secrets docker compose -f selfhost/docker-compose.yml up -d --build                  # Mac / local
+#   scripts/with-secrets docker compose -f selfhost/docker-compose.yml --profile public up -d --build # VM with HTTPS
 
 name: design-studio
 
@@ -12,7 +12,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-studio}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in selfhost/.env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Start with scripts/with-secrets (see README)}
       POSTGRES_DB: ${POSTGRES_DB:-studio}
     volumes:
       - postgres_data:/var/lib/postgresql
@@ -33,6 +33,30 @@ services:
       timeout: 5s
       retries: 10
 
+  # Sandbox (Module 2): runs the agent's shell commands and holds its files.
+  # No secrets inside, its own private network, locked-down container.
+  sandbox:
+    build:
+      context: ..
+      dockerfile: selfhost/sandbox.Dockerfile
+    restart: unless-stopped
+    environment:
+      SANDBOX_TOKEN: ${SANDBOX_TOKEN:?Start with scripts/with-secrets (see README)}
+    volumes:
+      - designs:/workspace
+    networks: [sandbox]          # only the agent can reach it; it can't reach the database
+    read_only: true
+    tmpfs: ["/tmp:size=64m"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 256
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
   agent:
     build:
       context: ..
@@ -50,7 +74,16 @@ services:
       REDIS_BROKER_ENABLED: "true"
       REDIS_URL: redis://redis:6379/0
       NOTION_MCP_URL: http://notion-mcp:3000/mcp
+      SANDBOX_URL: http://sandbox:8080
       ENV_MODE: PRODUCTION
+      # Secrets come from your OS keychain through scripts/with-secrets, never from .env
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?Start with scripts/with-secrets (see README)}
+      AGENT_API_KEY: ${AGENT_API_KEY:?Start with scripts/with-secrets (see README)}
+      SANDBOX_TOKEN: ${SANDBOX_TOKEN:?Start with scripts/with-secrets (see README)}
+      NOTION_MCP_AUTH_TOKEN: ${NOTION_MCP_AUTH_TOKEN:-}
+      SLACK_BOT_TOKEN: ${SLACK_BOT_TOKEN:-}
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
     # Only reachable from this machine. On the VM, Caddy (below) is the public door.
     ports:
       - "127.0.0.1:2026:2026"
@@ -58,8 +91,13 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
-      - workspace:/workspace
+      - designs:/workspace:ro      # reads finished PNGs (publish, attachments); writing happens in the sandbox
+    networks: [default, sandbox]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     depends_on:
+      sandbox:
+        condition: service_healthy
       postgres:
         condition: service_healthy
       redis:
@@ -86,6 +124,8 @@ services:
       AUTH_TOKEN: ${NOTION_MCP_AUTH_TOKEN:-}
     volumes:
       - npm_cache:/root/.npm
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
 
   # Slack bot (Module 3): @mentions -> agent runs, buttons for concepts and approvals.
   # Socket Mode, so no public URL needed. Only starts with: --profile slack
@@ -96,14 +136,21 @@ services:
     profiles: ["slack"]
     restart: unless-stopped
     command: ["python", "-m", "selfhost.slack_bot"]
-    env_file:
-      - .env
-    environment:
+    environment:                  # only what the bot needs, not the whole .env
       AGENT_URL: http://agent:2026
+      AGENT_API_KEY: ${AGENT_API_KEY:?Start with scripts/with-secrets (see README)}
+      SLACK_BOT_TOKEN: ${SLACK_BOT_TOKEN:-}
+      SLACK_APP_TOKEN: ${SLACK_APP_TOKEN:-}
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:-}
+      WEBHOOK_SLACK_CHANNEL_ID: ${WEBHOOK_SLACK_CHANNEL_ID:-}
+      SLACK_ALLOWED_CHANNEL_IDS: ${SLACK_ALLOWED_CHANNEL_IDS:-}
+      SLACK_APPROVER_USER_IDS: ${SLACK_APPROVER_USER_IDS:-}
     ports:
       - "127.0.0.1:8787:8787"     # webhooks (HTTP channel): POST /webhooks/<source>
     volumes:
-      - workspace:/workspace:ro   # reads the PNGs the agent made, to attach them
+      - designs:/workspace:ro     # reads the PNGs the agent made, to attach them
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     depends_on:
       agent:
         condition: service_healthy
@@ -118,11 +165,13 @@ services:
     restart: unless-stopped
     environment:
       AGENT_URL: http://agent:2026
-      AGENT_API_KEY: ${AGENT_API_KEY}
+      AGENT_API_KEY: ${AGENT_API_KEY:?Start with scripts/with-secrets (see README)}
     ports:
       - "127.0.0.1:8501:8501"   # your Mac only
     volumes:
-      - workspace:/workspace:ro   # shows the PNGs the agent made
+      - designs:/workspace:ro     # shows the PNGs the agent made
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     depends_on:
       agent:
         condition: service_healthy
@@ -147,7 +196,11 @@ services:
 volumes:
   postgres_data:
   redis_data:
-  workspace:
+  designs:          # the agent's /workspace (designs, PNGs, fonts), owned by the sandbox
   npm_cache:
   caddy_data:
   caddy_config:
+
+networks:
+  default:
+  sandbox:          # agent <-> sandbox only

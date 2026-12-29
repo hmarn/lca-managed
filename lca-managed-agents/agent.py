@@ -1,3 +1,23 @@
+import base64
+import os
+
+
+def _langfuse_otel_header() -> None:
+    """Build the Langfuse OTLP auth header from the two keys at startup.
+
+    The header is never stored (not in .env, not in code). The keys come from the
+    OS keychain through scripts/with-secrets, so a new key pair works on the next start.
+    """
+    pk, sk = os.environ.get("LANGFUSE_PUBLIC_KEY"), os.environ.get("LANGFUSE_SECRET_KEY")
+    if pk and sk:
+        token = base64.b64encode(f"{pk}:{sk}".encode()).decode()
+        os.environ["OTEL_EXPORTER_OTLP_HEADERS"] = f"Authorization=Basic {token}"
+    else:
+        os.environ.pop("OTEL_EXPORTER_OTLP_HEADERS", None)
+
+
+_langfuse_otel_header()
+
 from managed_deepagents import define_deep_agent
 
 from middleware.brand_lint import brand_lint

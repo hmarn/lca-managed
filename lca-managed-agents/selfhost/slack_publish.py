@@ -9,12 +9,14 @@ is read straight from the container's /workspace folder.
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 import httpx
 from langchain.tools import tool
 
 WORKSPACE = Path(os.environ.get("AGENT_WORKSPACE", "/workspace"))
+SAFE_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 
 
 @tool(parse_docstring=True)
@@ -32,8 +34,12 @@ async def publish_design(name: str, caption: str) -> str:
     if not channel_id or not token:
         return f"Approved {name}. Slack isn't set up on this server yet, so nothing was posted."
 
-    png_path = WORKSPACE / "out" / f"{name}.png"
-    if not png_path.is_file():
+    # Only plain design names: blocks paths like "../../proc/self/environ"
+    if not SAFE_NAME.fullmatch(name):
+        return f"Can't publish {name!r}: use the design's short name, like 'launch-card'."
+    out_dir = (WORKSPACE / "out").resolve()
+    png_path = (out_dir / f"{name}.png").resolve()
+    if png_path.parent != out_dir or not png_path.is_file():
         return f"There's no PNG for {name!r} yet. Render it first."
     content = png_path.read_bytes()
 
@@ -51,6 +57,7 @@ async def publish_design(name: str, caption: str) -> str:
         done = (await client.post(
             "https://slack.com/api/files.completeUploadExternal",
             headers=headers,
-            json={"files": [{"id": upload["file_id"]}], "channel_id": channel_id, "initial_comment": caption},
+            json={"files": [{"id": upload["file_id"]}], "channel_id": channel_id,
+                  "initial_comment": caption.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")[:2000]},
         )).json()
     return f"Published {name} to Slack." if done.get("ok") else f"Slack said: {done.get('error')}"
