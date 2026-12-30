@@ -20,13 +20,15 @@ user has not reviewed it yet.
   ```bash
   HARBOR_LANGSMITH_DATASET=mda-lca-managed-agents-evals \
   PYTHONPATH=.mda/evals/harbor-adapter \
-  uv run --env-file .env --python 3.12 --with 'harbor[langsmith]==0.21.0' harbor run \
+  scripts/with-secrets uv run --env-file .env --python 3.12 --with 'harbor[langsmith]==0.21.0' harbor run \
     --config evals/harbor-job.json --yes \
     --plugin mda_harbor.job_plugin:MDAJobPlugin \
     --plugin mda_harbor.langsmith_plugin:LangSmithPlugin
   ```
   About 7 to 8 minutes for 3 trials. Jobs land in `.mda/evals/jobs/<timestamp>/`.
   Note: `uv run --python 3.12` re-creates the project `.venv` with 3.12.
+  Secrets come from the OS keychain through `scripts/with-secrets` (see selfhost/README.md, "Secrets");
+  without it the LangSmith plugin stops with "LANGSMITH_API_KEY is required".
 
 ## How a trial runs this agent (verified in run evidence)
 
@@ -104,5 +106,5 @@ formats; chart skill with user-supplied data; explicit "publish it" requests
 - Single-turn only: the runner sends one message; there's no way to answer the
   agent's clarifying questions or resume an interrupt.
 - Visual quality (cramped, cut-off, contrast) is unscored without a renderer.
-- `.env` has a line that `uv --env-file` can't parse (the OTEL headers value), and
-  uv prints that line, credentials included, to the run log.
+- Trial containers can't reach a Langfuse on the host at `localhost:3000`, so eval runs
+  log harmless "connection refused" export errors and send no traces.

@@ -1,0 +1,9 @@
+# Secrets: never commit. Templates (*.env.example) are fine.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+# Local tools and OS files
+.claude/
+.DS_Store

@@ -4,3 +4,5 @@ __pycache__/
 .mda/
 .env.backup*
 workspace-copy/
+.claude/
+.DS_Store
