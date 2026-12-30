@@ -1,6 +1,12 @@
 {
   "version": 1,
   "skills": {
+    "langchain-eval-engineering": {
+      "source": "langchain-ai/langchain-skills",
+      "sourceType": "github",
+      "skillPath": "skills/langchain-eval-engineering/SKILL.md",
+      "computedHash": "50b7c77636d164ffaf11e48e1e3f4e08733d947461ec2bd41d5eefc6396eaf76"
+    },
     "langfuse": {
       "source": "langfuse/skills",
       "sourceType": "github",

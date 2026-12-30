@@ -1,0 +1,22 @@
+schema_version = "1.4"
+
+[task]
+name = "design-studio/quote-card-exact-copy"
+description = "Make a square quote card that keeps the user's quote and attribution word for word."
+keywords = ["design-studio", "quote-card", "exact-copy", "brand"]
+
+[metadata]
+spec = "Task.md"
+capability = "exact copy fidelity"
+
+[agent]
+timeout_sec = 900.0
+
+[verifier]
+timeout_sec = 120.0
+environment_mode = "shared"
+
+[environment]
+build_timeout_sec = 600.0
+cpus = 2
+memory_mb = 4096

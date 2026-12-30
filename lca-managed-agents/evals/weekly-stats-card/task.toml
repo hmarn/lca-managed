@@ -1,0 +1,22 @@
+schema_version = "1.4"
+
+[task]
+name = "design-studio/weekly-stats-card"
+description = "Make the weekly stats social card from the agent-owned metrics without inventing numbers."
+keywords = ["design-studio", "stat-card", "grounding", "brand"]
+
+[metadata]
+spec = "Task.md"
+capability = "grounded data card"
+
+[agent]
+timeout_sec = 900.0
+
+[verifier]
+timeout_sec = 120.0
+environment_mode = "shared"
+
+[environment]
+build_timeout_sec = 600.0
+cpus = 2
+memory_mb = 4096

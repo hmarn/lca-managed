@@ -23,6 +23,8 @@ refer to them by **role**.
 
 **Pairings that pass contrast:** Text (`#1B1B1B`) or Surface (`#FFFFFF`) on Primary; Text on Background or Surface; Muted only on Background or Surface, never on Primary or Accent. Never place Accent text on Background — the contrast is too low.
 
+**Social cards use Primary (Pine) as the background.** That is correct, not off-brand. Background (Oat) is the default canvas for every other design.
+
 ## Type
 
 | Role | Font | Weights |
